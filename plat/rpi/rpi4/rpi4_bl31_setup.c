@@ -317,6 +317,10 @@ struct pcc_region_t {
 		uint8_t  ComSpace[8];
 } __packed;
 
+
+static uint32_t running_counter = 0;
+static uint32_t accumulate_perf;
+
 static uint64_t generic_mb_interrupt_handler(uint32_t id,
 											 uint32_t flags,
 											 void *handle,
@@ -345,13 +349,22 @@ static uint64_t generic_mb_interrupt_handler(uint32_t id,
 			// a command=0 is a read, a command = 1 is a write (we shouldn't see those yet)
 			if (pcc_region->Command == 0) {
 				uint32_t counter = mmio_read_32(0xFE003004);
+				if (!counter) counter++; //don't allow the ref to be 0
+				le32enc(&pcc_region->ComSpace[0], counter); // Reference counter register (PPERF)
 
 				rpi4_vc_get_clock(&ClockRate);
-				le32enc(&pcc_region->ComSpace[0], counter); // Reference counter register (PPERF)
 				ClockRate/=100000000; //deal with 100 mhz
-				counter*=ClockRate;
-				counter/=15;
-				le32enc(&pcc_region->ComSpace[4], counter); // Delivered counter register (APERF)
+
+				if ((running_counter==0) || (running_counter>counter)) {
+					accumulate_perf=((uint64_t)ClockRate*(uint64_t)counter)/15;
+				} else {
+					uint64_t delta = counter-running_counter;
+					delta *= ClockRate;
+					delta /=15;
+					accumulate_perf+=delta;
+				}
+				running_counter = counter;
+				le32enc(&pcc_region->ComSpace[4], accumulate_perf); // Delivered counter register (APERF)
 			}
 			else
 				ERROR("interrupt: PCC handshake cmd=%x stat=%x (%x:%x:%x:%x:%x:%x:%x:%x)\n", pcc_region->Command, pcc_region->Status,pcc_region->ComSpace[0],pcc_region->ComSpace[1],pcc_region->ComSpace[2],pcc_region->ComSpace[3],pcc_region->ComSpace[4],pcc_region->ComSpace[5],pcc_region->ComSpace[6],pcc_region->ComSpace[7]);
