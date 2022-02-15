@@ -309,6 +309,7 @@ int rpi4_vc_set_clock(uint32_t clock);
 int rpi4_vc_set_pwm(uint32_t val);
 int rpi4_vc_get_pwm(uint32_t *val);
 int rpi4_vc_set_power(uint32_t device,uint32_t state, uint32_t wait);
+int rpi4_vc_set_ldo_reg(uint32_t state);
 
 struct pcc_region_t {
 		uint32_t Signature;
@@ -451,6 +452,7 @@ void bl31_platform_setup(void)
 	INFO("max clock rate %d\n",ClockRate);
 
 	rpi4_vc_set_pwm(0); //go into uefi with fan off
+	rpi4_vc_set_ldo_reg(0); // go into next stage with audio off
 
 	{
 		struct pcc_region_t *pcc_region;
