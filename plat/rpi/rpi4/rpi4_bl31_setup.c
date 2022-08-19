@@ -454,7 +454,9 @@ void bl31_platform_setup(void)
 	rpi4_vc_set_pwm(0); //go into uefi with fan off
 	rpi4_vc_set_ldo_reg(0); // go into next stage with audio off
 
-	{
+	// Since this is located over the DT, it eats the DT signature 
+	// killing DT on this platform
+/*	{
 		struct pcc_region_t *pcc_region;
 		pcc_region = (struct pcc_region_t *)0x1f0000;
 		pcc_region->Signature = 0x50434300; //channel 0
@@ -464,7 +466,7 @@ void bl31_platform_setup(void)
 		pcc_region->Signature = 0x50434301; //channel 1
 		pcc_region->Command = 0;
 		pcc_region->Status = 0x1; //last command complete
-	}
+	}*/
 
 /*
 	for (int_flag=0;int_flag<255;int_flag++)
