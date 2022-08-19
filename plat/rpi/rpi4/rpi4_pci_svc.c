@@ -11,7 +11,7 @@
  * it. Given that it's not ECAM compliant yet reasonably simple, it makes for
  * an excellent example of the PCI SMCCC interface.
  *
- * The PCI SMCCC interface is described in DEN0115 availabe from:
+ * The PCI SMCCC interface is described in DEN0115 available from:
  * https://developer.arm.com/documentation/den0115/latest
  */
 
@@ -71,13 +71,18 @@ static uint64_t pci_segment_lib_get_base(uint32_t address, uint32_t offset)
 			  (fun << PCIE_EXT_FUN_SHIFT);
 
 		/* Allow only dev = 0 on root port and bus 1 */
-		if ((bus < 2U) && (dev > 0U)) {
+		if ((bus == 0U) && (dev > 0U)) {
 			return INVALID_PCI_ADDR;
 		}
 
 		/* Assure link up before reading bus 1 */
 		status = mmio_read_32(PCIE_REG_BASE + PCIE_MISC_PCIE_STATUS);
 		if ((status & 0x30) != 0x30) {
+			return INVALID_PCI_ADDR;
+		}
+
+		/* only allow dev = 0 on first bus */
+		if ((bus == 1U) && (dev > 0U)) {
 			return INVALID_PCI_ADDR;
 		}
 
