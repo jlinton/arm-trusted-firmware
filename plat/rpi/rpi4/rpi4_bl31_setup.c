@@ -343,7 +343,7 @@ static uint64_t generic_mb_interrupt_handler(uint32_t id,
 		mmio_write_32(0xFF800000+0xc0, mbox_val);
 
 		if (mbox_val & 0x10000000) { //region 1
-			pcc_region = (struct pcc_region_t *)0x1f0000;
+			pcc_region = (struct pcc_region_t *)0x2e0000;
 
 			// PCC opp // clock here 0xFE003004, adjust by ClockRate below
 			// eat the DT base addr at 0x1f0000
@@ -377,7 +377,7 @@ static uint64_t generic_mb_interrupt_handler(uint32_t id,
 
 		}
 		if (mbox_val & 0x20000000) { //region 2
-			pcc_region = (struct pcc_region_t *)0x1f0080;
+			pcc_region = (struct pcc_region_t *)0x2e0080;
 			rpi4_vc_get_pwm(&ClockRate);
 
 			ERROR("interrupt: PCC handshake cmd=%x stat=%x (%x:%x:%x:%x:%x:%x:%x:%x)\n", pcc_region->Command, pcc_region->Status,pcc_region->ComSpace[0],pcc_region->ComSpace[1],pcc_region->ComSpace[2],pcc_region->ComSpace[3],pcc_region->ComSpace[4],pcc_region->ComSpace[5],pcc_region->ComSpace[6],pcc_region->ComSpace[7]);
@@ -403,11 +403,11 @@ static uint64_t generic_mb_interrupt_handler(uint32_t id,
 			rpi4_vc_set_clock(mbox_val*1000000);
 		}
 		{
-			pcc_region = (struct pcc_region_t *)0x1f0000;
+			pcc_region = (struct pcc_region_t *)0x2e0000;
 			pcc_region->Signature = 0x50434300; //channel 0
 			pcc_region->Command = 0;
 			pcc_region->Status = 0x1; //last command complete
-			pcc_region = (struct pcc_region_t *)0x1f0080;
+			pcc_region = (struct pcc_region_t *)0x2e0080;
 			pcc_region->Signature = 0x50434301; //channel 1
 			pcc_region->Command = 0;
 			pcc_region->Status = 0x1; //last command complete
@@ -454,19 +454,18 @@ void bl31_platform_setup(void)
 	rpi4_vc_set_pwm(0); //go into uefi with fan off
 	rpi4_vc_set_ldo_reg(0); // go into next stage with audio off
 
-	// Since this is located over the DT, it eats the DT signature 
-	// killing DT on this platform
-/*	{
+	// setup PCC channels immediately before DT
+	{
 		struct pcc_region_t *pcc_region;
-		pcc_region = (struct pcc_region_t *)0x1f0000;
+		pcc_region = (struct pcc_region_t *)0x2e0000;
 		pcc_region->Signature = 0x50434300; //channel 0
 		pcc_region->Command = 0;
 		pcc_region->Status = 0x1; //last command complete
-		pcc_region = (struct pcc_region_t *)0x1f0080;
+		pcc_region = (struct pcc_region_t *)0x2e0080;
 		pcc_region->Signature = 0x50434301; //channel 1
 		pcc_region->Command = 0;
 		pcc_region->Status = 0x1; //last command complete
-	}*/
+	}
 
 /*
 	for (int_flag=0;int_flag<255;int_flag++)
