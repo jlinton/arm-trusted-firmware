@@ -29,6 +29,13 @@
 
 #include <lib/mmio.h>
 
+
+// exception handling hacks
+#include <context.h>
+#include <lib/el3_runtime/context_mgmt.h>
+#include <plat/common/platform.h>
+
+
 static spinlock_t pci_lock;
 
 #define PCIE_REG_BASE		U(RPI_IO_BASE + 0x01500000)
@@ -49,6 +56,7 @@ static uint64_t pci_segment_lib_get_base(uint32_t address, uint32_t offset)
 	uint32_t	bus, dev, fun;
 	uint32_t	status;
 
+	ERROR("PCI access %x : %x\n", address, offset);
 	base = PCIE_REG_BASE;
 
 	offset &= PCI_OFFSET_MASK;  /* Pick off the 4k register offset */
@@ -72,7 +80,8 @@ static uint64_t pci_segment_lib_get_base(uint32_t address, uint32_t offset)
 
 		/* Allow only dev = 0 on root port and bus 1 */
 		if ((bus == 0U) && (dev > 0U)) {
-			return INVALID_PCI_ADDR;
+//			return INVALID_PCI_ADDR;
+			// we should now crash on dev>0 to test FFH
 		}
 
 		/* Assure link up before reading bus 1 */
@@ -83,7 +92,8 @@ static uint64_t pci_segment_lib_get_base(uint32_t address, uint32_t offset)
 
 		/* only allow dev = 0 on first bus */
 		if ((bus == 1U) && (dev > 0U)) {
-			return INVALID_PCI_ADDR;
+			//return INVALID_PCI_ADDR;
+			// crash
 		}
 
 		/* Adjust which device the CFG_DATA window is pointing at */
@@ -91,6 +101,24 @@ static uint64_t pci_segment_lib_get_base(uint32_t address, uint32_t offset)
 	}
 	return base + offset;
 }
+
+// TODO, these need to save/restore the el3 state that will get
+// clobbered by taking an el3 exception to el3...
+#define try_critical_section(retval) { \
+	cpu_context_t *ctx = cm_get_context(NON_SECURE); \
+	el3_state_t *el3_ctx = get_el3state_ctx(ctx); \
+	dsb(); \
+	isb(); /*big hammer, is it big enough?*/ \
+	write_ctx_reg(el3_ctx, CTX_SAVED_ELR_EL3, retval);	 \
+	write_ctx_reg(el3_ctx, CTX_NESTED_EA_FLAG, 2); }	 \
+
+#define end_critical_section(retval) { \
+	cpu_context_t *ctx = cm_get_context(NON_SECURE); \
+	el3_state_t *el3_ctx = get_el3state_ctx(ctx); \
+	dsb(); \
+	isb(); /*big hammer, is it big enough?*/ \
+	write_ctx_reg(el3_ctx, CTX_SAVED_ELR_EL3, 0);	 \
+	write_ctx_reg(el3_ctx, CTX_NESTED_EA_FLAG, 0); }	 \
 
 /**
  * pci_read_config() - Performs a config space read at addr
@@ -117,6 +145,7 @@ uint32_t pci_read_config(uint32_t addr, uint32_t off, uint32_t sz, uint32_t *val
 {
 	uint32_t ret = SMC_PCI_CALL_SUCCESS;
 	uint64_t base;
+	void *jump_exception = &&catch_pcie_read_config_serror_trap;
 
 	spin_lock(&pci_lock);
 	base = pci_segment_lib_get_base(addr, off);
@@ -124,6 +153,7 @@ uint32_t pci_read_config(uint32_t addr, uint32_t off, uint32_t sz, uint32_t *val
 	if (base == INVALID_PCI_ADDR) {
 		*val = base;
 	} else {
+		try_critical_section(jump_exception);
 		switch (sz) {
 		case SMC_PCI_SZ_8BIT:
 			*val = mmio_read_8(base);
@@ -137,9 +167,20 @@ uint32_t pci_read_config(uint32_t addr, uint32_t off, uint32_t sz, uint32_t *val
 		default: /* should be unreachable */
 			*val = 0;
 			ret = SMC_PCI_CALL_INVAL_PARAM;
+			goto catch_pcie_read_config_serror_trap;
 		}
+		end_critical_section();
 	}
 	spin_unlock(&pci_lock);
+	ERROR("PCI returning %d, 0x%x\n",ret, *val);
+
+	return ret;
+
+catch_pcie_read_config_serror_trap: //https://gcc.gnu.org/onlinedocs/gcc/Labels-as-Values.html
+	end_critical_section();
+	spin_unlock(&pci_lock);
+	ERROR("PCI access TRAPPED!!!!!!!!!!!!!!!!!!!!!!!!!\n");
+	*val = INVALID_PCI_ADDR;
 	return ret;
 }
 

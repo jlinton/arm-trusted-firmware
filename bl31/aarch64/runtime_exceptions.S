@@ -160,7 +160,18 @@ end_vector_entry fiq_sp_el0
 
 
 vector_entry serror_sp_el0
-	no_ret	plat_handle_el3_ea
+	save_x30
+	ldr	x30, [sp, #CTX_EL3STATE_OFFSET + CTX_NESTED_EA_FLAG]
+	cbz	x30, 1f
+
+	ldr	x30, [sp, #CTX_EL3STATE_OFFSET + CTX_SAVED_ELR_EL3]
+	msr	elr_el3, x30
+	str	xzr, [sp, #CTX_EL3STATE_OFFSET + CTX_SAVED_ELR_EL3]
+	restore_x30
+	synchronize_errors /* uh, is this needed? probably not */
+	exception_return
+1:
+	no_ret plat_handle_el3_ea
 end_vector_entry serror_sp_el0
 
 	/* ---------------------------------------------------------------------
@@ -206,8 +217,21 @@ vector_entry serror_sp_elx
 	 * path for further exceptions caused by EA handling
 	 */
 	str	xzr, [sp, #CTX_EL3STATE_OFFSET + CTX_NESTED_EA_FLAG]
+	cmp	x30, #2
+	b.eq	2f
+
 	unmask_async_ea
 	b	handle_lower_el_async_ea
+2:
+
+	/* probably should have some EA/etc checcking here, but for now just assume we are getting the expected one */
+	/* read off saved context and return to it rather than ESR_LR */
+	ldr	x30, [sp, #CTX_EL3STATE_OFFSET + CTX_SAVED_ELR_EL3]
+	msr	elr_el3, x30
+	str	xzr, [sp, #CTX_EL3STATE_OFFSET + CTX_SAVED_ELR_EL3]
+	restore_x30
+	synchronize_errors /* uh, is this needed? probably not */
+	exception_return
 1:
 	restore_x30
 #endif
