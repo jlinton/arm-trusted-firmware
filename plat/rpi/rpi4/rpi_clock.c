@@ -234,3 +234,37 @@ int rpi4_vc_set_ldo_reg(uint32_t state)
 
 	return 0;
 }
+
+/*
+ * Tell the VPU that the SoC is about to be reset, so it can power down what
+ * would otherwise keep drawing power across the reset (PCIe and the VL805).
+ * The tag has no payload. Only call this once the OS is done with its devices.
+ */
+int rpi4_vc_notify_reboot(void)
+{
+	rpi3_mbox_request_t *req = (rpi3_mbox_request_t *) rpi3_mbox_buffer;
+
+	VERBOSE("rpi4: mbox: Sending notify reboot at %p\n", (void *)req);
+
+	req->size = sizeof(rpi3_mbox_buffer);
+	req->code = RPI3_MBOX_PROCESS_REQUEST;
+
+	req->tags[0] = RPI_MBOX_NOTIFY_REBOOT;
+	req->tags[1] = 0; /* No request or response data */
+	req->tags[2] = RPI3_TAG_REQUEST;
+	req->tags[3] = RPI3_TAG_END;
+
+	rpi3_vc_mailbox_request_send(req, RPI3_MBOX_BUFFER_SIZE);
+
+	if (req->code != RPI3_MBOX_REQUEST_SUCCESSFUL) {
+		ERROR("rpi4: mbox: notify reboot Code = 0x%08x\n", req->code);
+		return -1;
+	}
+
+	if (req->tags[2] != RPI3_TAG_IS_RESPONSE) {
+		ERROR("rpi4: mbox: notify reboot failed (0x%08x)\n", req->tags[2]);
+		return -1;
+	}
+
+	return 0;
+}

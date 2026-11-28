@@ -261,15 +261,17 @@ static void __dead2 rpi3_watchdog_reset(void)
  * Implemented by plat/rpi/rpi4/rpi_clock.c. Platforms without the VPU mailbox
  * helpers (rpi3, rpi5) get this no-op.
  */
-#pragma weak rpi4_vc_set_ldo_reg
-int rpi4_vc_set_ldo_reg(uint32_t state)
+#pragma weak rpi4_vc_notify_reboot
+int rpi4_vc_notify_reboot(void)
 {
 	return 0;
 }
 
 static void __dead2 rpi3_system_reset(void)
 {
-	rpi4_vc_set_ldo_reg(0); // turn off audio before we reboot
+	/* The VPU powers down PCIe/VL805, the radios and the audio LDO */
+	rpi4_vc_notify_reboot();
+
 	INFO("rpi3: PSCI_SYSTEM_RESET: Invoking watchdog reset\n");
 
 	rpi3_watchdog_reset();
@@ -279,7 +281,8 @@ static void __dead2 rpi3_system_off(void)
 {
 	uint32_t rsts;
 
-	rpi4_vc_set_ldo_reg(0); // turn off audio before reboot
+	/* The VPU powers down PCIe/VL805, the radios and the audio LDO */
+	rpi4_vc_notify_reboot();
 
 	INFO("rpi3: PSCI_SYSTEM_OFF: Invoking watchdog reset\n");
 

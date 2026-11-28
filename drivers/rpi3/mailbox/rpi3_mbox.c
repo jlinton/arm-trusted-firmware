@@ -14,7 +14,11 @@
 
 #include <drivers/rpi3/mailbox/rpi3_mbox.h>
 
-#define RPI3_MAILBOX_MAX_RETRIES	U(1000000)
+/*
+ * One million polls is about 55 ms on a Pi 4. The VPU needs about 130 ms to
+ * answer RPI_MBOX_NOTIFY_REBOOT (it powers PCIe down first), so allow ~0.5 s.
+ */
+#define RPI3_MAILBOX_MAX_RETRIES	U(10000000)
 
 /*******************************************************************************
  * Routine to send requests to the VideoCore using the mailboxes.
