@@ -238,11 +238,7 @@
 #define PLAT_PHY_ADDR_SPACE_SIZE	(ULL(1) << 32)
 #define PLAT_VIRT_ADDR_SPACE_SIZE	(ULL(1) << 32)
 
-#if RESET_TO_BL31
-#define MAX_MMAP_REGIONS		8
-#else
 #define MAX_MMAP_REGIONS		12
-#endif
 
 #if RESET_TO_BL31
 #define MAX_XLAT_TABLES			4
