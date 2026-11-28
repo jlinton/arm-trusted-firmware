@@ -139,7 +139,30 @@ static void rpi4_prepare_dtb(void)
 	INFO("Changed device tree to advertise PSCI.\n");
 }
 
+int rpi4_vc_get_board_revision(uint32_t *revision);
+int rpi4_vc_get_clock(uint32_t *clock);
+int rpi4_vc_max_clock(uint32_t *clock);
+int rpi4_vc_set_pwm(uint32_t val);
+int rpi4_vc_set_power(uint32_t device,uint32_t state, uint32_t wait);
+int rpi4_vc_set_ldo_reg(uint32_t state);
+
 void plat_rpi_bl31_custom_setup(void)
 {
+	uint32_t ClockRate = 0;
+
 	rpi4_prepare_dtb();
+
+	rpi4_vc_set_power(4,1,1);
+	rpi4_vc_set_power(5,1,1);
+	rpi4_vc_set_power(6,1,1);
+
+	rpi4_vc_get_board_revision(&ClockRate);
+	INFO("board rev %x\n",ClockRate);
+	rpi4_vc_get_clock(&ClockRate);
+	INFO("clock rate %d\n",ClockRate);
+	rpi4_vc_max_clock(&ClockRate);
+	INFO("max clock rate %d\n",ClockRate);
+
+	rpi4_vc_set_pwm(0); //go into uefi with fan off
+	rpi4_vc_set_ldo_reg(0); // go into next stage with audio off
 }

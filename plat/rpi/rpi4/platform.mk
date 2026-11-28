@@ -67,6 +67,8 @@ BL31_SOURCES		+=	lib/cpus/aarch64/cortex_a72.S		\
 				plat/common/plat_gicv2.c                \
 				plat/rpi/common/rpi4_bl31_setup.c	\
 				plat/rpi/rpi4/rpi4_setup.c		\
+				drivers/rpi3/mailbox/rpi3_mbox.c	\
+				plat/rpi/rpi4/rpi_clock.c		\
 				plat/rpi/common/rpi3_pm.c		\
 				plat/common/plat_psci_common.c		\
 				plat/rpi/common/rpi3_topology.c		\
@@ -146,6 +148,8 @@ BL31_SOURCES		+=	lib/cpus/aarch64/cortex_a72.S		\
 				plat/rpi/common/rpi3_topology.c		\
 				plat/rpi/rpi4/rpi4_staged_bl31_setup.c	\
 				plat/rpi/rpi4/rpi4_setup.c		\
+				drivers/rpi3/mailbox/rpi3_mbox.c	\
+				plat/rpi/rpi4/rpi_clock.c		\
 				common/fdt_fixup.c			\
 				common/fdt_wrappers.c			\
 				${LIBFDT_SRCS}				\
