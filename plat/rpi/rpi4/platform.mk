@@ -252,6 +252,9 @@ RPI3_USE_UEFI_MAP		:= 0
 # SMCCC PCI support (should be enabled for ACPI builds)
 SMC_PCI_SUPPORT            	:= 0
 
+# Arm TRNG firmware interface, with entropy from the BCM2711 RNG200
+TRNG_SUPPORT			:= 1
+
 # Process platform flags
 # ----------------------
 
@@ -351,4 +354,8 @@ endif
 
 ifeq ($(SMC_PCI_SUPPORT), 1)
 BL31_SOURCES            +=      plat/rpi/common/rpi_pci_svc.c
+endif
+
+ifeq ($(TRNG_SUPPORT), 1)
+BL31_SOURCES		+=	plat/rpi/rpi4/rpi4_trng.c
 endif
