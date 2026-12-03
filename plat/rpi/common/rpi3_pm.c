@@ -21,6 +21,10 @@
 #include <drivers/arm/gicv2.h>
 #endif
 
+#ifdef PLAT_RPI3_TM_HOLD_STATE_SUSPEND
+#include <cortex_a72.h>
+#endif
+
 /* Registers on top of RPI3_PM_BASE. */
 #define RPI3_PM_RSTC_OFFSET		ULL(0x0000001C)
 #define RPI3_PM_RSTS_OFFSET		ULL(0x00000020)
@@ -183,11 +187,115 @@ static void rpi3_pwr_domain_on_finish(const psci_power_state_t *target_state)
 
 void __dead2 plat_secondary_cold_boot_setup(void);
 
+#ifdef PLAT_RPI3_TM_HOLD_STATE_SUSPEND
+/*******************************************************************************
+ * CPU_SUSPEND to a power-down state.
+ *
+ * Nothing on the BCM2711 removes power from a core or resets it yet, so the
+ * power-down is emulated the same way as CPU_OFF: the PSCI framework saves
+ * what it has to and takes the core out of coherency, the core waits in WFI,
+ * and when an interrupt ends the WFI it re-enters BL31 through the warm entry
+ * point, as it would after a real power-down. That exercises the complete
+ * suspend and resume path, ready for the VPU to gate the cluster for real.
+ *
+ * A real reset would also restore the Cortex-A72 controls that the core's
+ * power-down routine changes (prefetchers in CPUECTLR_EL1 and CPUACTLR_EL1,
+ * the OS double lock). Here they are saved before that routine runs and put
+ * back before the warm entry. The GIC CPU interface is left enabled so that
+ * the wake-up interrupt can end the WFI.
+ ******************************************************************************/
+DEFINE_RENAME_SYSREG_RW_FUNCS(a72_cpuectlr_el1, CORTEX_A72_ECTLR_EL1)
+DEFINE_RENAME_SYSREG_RW_FUNCS(a72_cpuactlr_el1, CORTEX_A72_CPUACTLR_EL1)
+DEFINE_SYSREG_RW_FUNCS(osdlr_el1)
+
+/* Read back with the data cache off: one cache line each, cleaned to memory */
+static struct {
+	uint64_t cpuectlr;
+	uint64_t cpuactlr;
+} __aligned(CACHE_WRITEBACK_GRANULE) rpi4_core_controls[PLATFORM_CORE_COUNT];
+
+static uintptr_t rpi4_my_hold_entry(void)
+{
+	return PLAT_RPI3_TM_HOLD_BASE +
+	       (plat_my_core_pos() * PLAT_RPI3_TM_HOLD_ENTRY_SIZE);
+}
+
+/* Called with the data cache still on, before the core's power-down routine */
+static void rpi4_pwr_domain_suspend_early(const psci_power_state_t *target_state)
+{
+	unsigned int pos = plat_my_core_pos();
+
+	rpi4_core_controls[pos].cpuectlr = read_a72_cpuectlr_el1();
+	rpi4_core_controls[pos].cpuactlr = read_a72_cpuactlr_el1();
+	flush_dcache_range((uintptr_t)&rpi4_core_controls[pos],
+			   sizeof(rpi4_core_controls[pos]));
+}
+
+static void rpi4_pwr_domain_suspend(const psci_power_state_t *target_state)
+{
+	/* Only a core that is powering down waits for its wake-up interrupt */
+	if (target_state->pwr_domain_state[MPIDR_AFFLVL0] != PLAT_LOCAL_STATE_OFF) {
+		return;
+	}
+
+	/* No cache maintenance: the hold entries are device memory */
+	mmio_write_64(rpi4_my_hold_entry(), PLAT_RPI3_TM_HOLD_STATE_SUSPEND);
+	dsb();
+	isb();
+}
+
+static void rpi4_pwr_domain_suspend_finish(const psci_power_state_t *target_state)
+{
+	/* What a core that really lost power would need again */
+	gicv2_pcpu_distif_init();
+	gicv2_cpuif_enable();
+}
+
+static void __dead2 rpi4_suspend_wait_for_wakeup(void)
+{
+	unsigned int pos = plat_my_core_pos();
+	void (*warm_entrypoint)(void) =
+		(void (*)(void))mmio_read_64(PLAT_RPI3_TM_ENTRYPOINT);
+
+	mmio_write_64(rpi4_my_hold_entry(), PLAT_RPI3_TM_HOLD_STATE_WAIT);
+	dsb();
+
+	/*
+	 * A non-secure interrupt only ends a WFI at EL3 while it is routed to
+	 * EL3. It is not taken here: PSTATE masks it, and it is still pending
+	 * when the core is back in the normal world.
+	 */
+	u_register_t scr = read_scr_el3();
+
+	write_scr_el3(scr | SCR_IRQ_BIT | SCR_FIQ_BIT);
+	isb();
+	wfi();
+	write_scr_el3(scr);
+	isb();
+
+	write_a72_cpuactlr_el1(rpi4_core_controls[pos].cpuactlr);
+	write_a72_cpuectlr_el1(rpi4_core_controls[pos].cpuectlr);
+	write_osdlr_el1(0);
+	isb();
+
+	/* bl31_warm_entrypoint() expects the MMU off, as after a reset */
+	disable_mmu_el3();
+	warm_entrypoint();
+	panic();
+}
+#endif /* PLAT_RPI3_TM_HOLD_STATE_SUSPEND */
+
 static void __dead2 rpi3_pwr_down_wfi(
 		const psci_power_state_t *target_state)
 {
 	uintptr_t hold_base = PLAT_RPI3_TM_HOLD_BASE;
 	unsigned int pos = plat_my_core_pos();
+
+#ifdef PLAT_RPI3_TM_HOLD_STATE_SUSPEND
+	if (mmio_read_64(rpi4_my_hold_entry()) == PLAT_RPI3_TM_HOLD_STATE_SUSPEND) {
+		rpi4_suspend_wait_for_wakeup();
+	}
+#endif
 
 	if (pos == 0) {
 		/*
@@ -309,6 +417,11 @@ static const plat_psci_ops_t plat_rpi3_psci_pm_ops = {
 	.pwr_domain_on = rpi3_pwr_domain_on,
 	.pwr_domain_on_finish = rpi3_pwr_domain_on_finish,
 	.pwr_domain_pwr_down = rpi3_pwr_down_wfi,
+#ifdef PLAT_RPI3_TM_HOLD_STATE_SUSPEND
+	.pwr_domain_suspend_pwrdown_early = rpi4_pwr_domain_suspend_early,
+	.pwr_domain_suspend = rpi4_pwr_domain_suspend,
+	.pwr_domain_suspend_finish = rpi4_pwr_domain_suspend_finish,
+#endif
 	.system_off = rpi3_system_off,
 	.system_reset = rpi3_system_reset,
 	.validate_power_state = rpi3_validate_power_state,

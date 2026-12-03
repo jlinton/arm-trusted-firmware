@@ -226,6 +226,8 @@
 					 PLAT_RPI3_TM_HOLD_SIZE)
 
 #define PLAT_RPI3_TM_HOLD_STATE_WAIT	ULL(0)
+/* The core is in CPU_SUSPEND to a power-down state (see rpi3_pm.c). */
+#define PLAT_RPI3_TM_HOLD_STATE_SUSPEND	ULL(3)
 #define PLAT_RPI3_TM_HOLD_STATE_GO	ULL(1)
 #define PLAT_RPI3_TM_HOLD_STATE_BSP_OFF	ULL(2)
 
