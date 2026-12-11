@@ -12,8 +12,25 @@
 
 #include <common/debug.h>
 #include <drivers/rpi3/mailbox/rpi3_mbox.h>
+#include <lib/cassert.h>
+#include <plat/common/platform.h>
 
-static uint8_t __aligned(16) rpi3_mbox_buffer[RPI3_MBOX_BUFFER_SIZE];
+/*
+ * One request buffer per core: a request is filled in before the exchange
+ * with the VideoCore, which is the only part done under a lock, and read
+ * afterwards. Each on cache lines of its own, as the exchange flushes and
+ * invalidates the whole buffer.
+ */
+static uint8_t __aligned(CACHE_WRITEBACK_GRANULE)
+	rpi3_mbox_buffer[PLATFORM_CORE_COUNT][RPI3_MBOX_BUFFER_SIZE];
+
+CASSERT((RPI3_MBOX_BUFFER_SIZE % CACHE_WRITEBACK_GRANULE) == 0,
+	assert_mbox_buffers_share_no_cache_line);
+
+static rpi3_mbox_request_t *rpi4_my_mbox_request(void)
+{
+	return (rpi3_mbox_request_t *)rpi3_mbox_buffer[plat_my_core_pos()];
+}
 
 /*******************************************************************************
  * Request board revision. Returns the revision and 0 on success, -1 on error.
@@ -21,11 +38,11 @@ static uint8_t __aligned(16) rpi3_mbox_buffer[RPI3_MBOX_BUFFER_SIZE];
 int rpi4_vc_get_board_revision(uint32_t *revision)
 {
 	uint32_t tag_request_size = sizeof(uint32_t);
-	rpi3_mbox_request_t *req = (rpi3_mbox_request_t *) rpi3_mbox_buffer;
+	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
 	assert(revision != NULL);
 
-	req->size = sizeof(rpi3_mbox_buffer);
+	req->size = RPI3_MBOX_BUFFER_SIZE;
 	req->code = RPI3_MBOX_PROCESS_REQUEST;
 
 	req->tags[0] = RPI3_TAG_HARDWARE_GET_BOARD_REVISION;
@@ -56,13 +73,13 @@ int rpi4_vc_get_board_revision(uint32_t *revision)
 int rpi4_vc_get_clock(uint32_t *clock)
 {
 	uint32_t tag_request_size = sizeof(uint32_t)*2;
-	rpi3_mbox_request_t *req = (rpi3_mbox_request_t *) rpi3_mbox_buffer;
+	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
 	assert(revision != NULL);
 
 //	VERBOSE("rpi4: mbox: Sending request at %p\n", (void *)req);
 
-	req->size = sizeof(rpi3_mbox_buffer);
+	req->size = RPI3_MBOX_BUFFER_SIZE;
 	req->code = RPI3_MBOX_PROCESS_REQUEST;
 
 	req->tags[0] = RPI_MBOX_GET_CLOCK_RATE;
@@ -94,13 +111,13 @@ int rpi4_vc_get_clock(uint32_t *clock)
 int rpi4_vc_max_clock(uint32_t *clock)
 {
 	uint32_t tag_request_size = sizeof(uint32_t)*2;
-	rpi3_mbox_request_t *req = (rpi3_mbox_request_t *) rpi3_mbox_buffer;
+	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
 	assert(revision != NULL);
 
 //	VERBOSE("rpi4: mbox: Sending request at %p\n", (void *)req);
 
-	req->size = sizeof(rpi3_mbox_buffer);
+	req->size = RPI3_MBOX_BUFFER_SIZE;
 	req->code = RPI3_MBOX_PROCESS_REQUEST;
 
 	req->tags[0] = RPI_MBOX_GET_MAX_CLOCK_RATE;
@@ -133,13 +150,13 @@ int rpi4_vc_max_clock(uint32_t *clock)
 int rpi4_vc_set_pwm(uint32_t val)
 {
 	uint32_t tag_request_size = sizeof(uint32_t)*3;
-	rpi3_mbox_request_t *req = (rpi3_mbox_request_t *) rpi3_mbox_buffer;
+	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
 	assert(revision != NULL);
 
 	VERBOSE("rpi4: mbox: Sending set pwm at %p\n", (void *)req);
 
-	req->size = sizeof(rpi3_mbox_buffer);
+	req->size = RPI3_MBOX_BUFFER_SIZE;
 	req->code = RPI3_MBOX_PROCESS_REQUEST;
 
 	req->tags[0] = RPI_MBOX_SET_POE_HAT_VAL;
@@ -170,13 +187,13 @@ int rpi4_vc_set_pwm(uint32_t val)
 int rpi4_vc_set_power(uint32_t device,uint32_t state, uint32_t wait)
 {
 	uint32_t tag_request_size = sizeof(uint32_t)*2;
-	rpi3_mbox_request_t *req = (rpi3_mbox_request_t *) rpi3_mbox_buffer;
+	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
 	assert(revision != NULL);
 
 	VERBOSE("rpi4: mbox: Sending set power at %p\n", (void *)req);
 
-	req->size = sizeof(rpi3_mbox_buffer);
+	req->size = RPI3_MBOX_BUFFER_SIZE;
 	req->code = RPI3_MBOX_PROCESS_REQUEST;
 
 	req->tags[0] = RPI_MBOX_SET_POWER_STATE;
@@ -205,13 +222,13 @@ int rpi4_vc_set_power(uint32_t device,uint32_t state, uint32_t wait)
 int rpi4_vc_set_ldo_reg(uint32_t state)
 {
 	uint32_t tag_request_size = sizeof(uint32_t);
-	rpi3_mbox_request_t *req = (rpi3_mbox_request_t *) rpi3_mbox_buffer;
+	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
 	assert(revision != NULL);
 
 	VERBOSE("rpi4: mbox: Sending set power at %p\n", (void *)req);
 
-	req->size = sizeof(rpi3_mbox_buffer);
+	req->size = RPI3_MBOX_BUFFER_SIZE;
 	req->code = RPI3_MBOX_PROCESS_REQUEST;
 
 	req->tags[0] = RPI_MBOX_SET_LDO_REGULATOR;
@@ -242,11 +259,11 @@ int rpi4_vc_set_ldo_reg(uint32_t state)
  */
 int rpi4_vc_notify_reboot(void)
 {
-	rpi3_mbox_request_t *req = (rpi3_mbox_request_t *) rpi3_mbox_buffer;
+	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
 	VERBOSE("rpi4: mbox: Sending notify reboot at %p\n", (void *)req);
 
-	req->size = sizeof(rpi3_mbox_buffer);
+	req->size = RPI3_MBOX_BUFFER_SIZE;
 	req->code = RPI3_MBOX_PROCESS_REQUEST;
 
 	req->tags[0] = RPI_MBOX_NOTIFY_REBOOT;
