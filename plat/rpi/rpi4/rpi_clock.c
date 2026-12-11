@@ -295,3 +295,45 @@ int rpi4_vc_system_off(void)
 {
 	return rpi4_vc_power_request(RPI_MBOX_SYSTEM_OFF);
 }
+
+/*
+ * Returns after the wake-up: the VPU holds the reply while suspended. The two
+ * words name the VC peripheral interrupt lines (0 to 31, 32 to 63) that end
+ * the suspend besides the VPU's own wake sources.
+ */
+enum rpi4_vpu_suspend_result rpi4_vc_system_suspend(uint32_t wake_lines_low,
+						   uint32_t wake_lines_high)
+{
+	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
+
+	req->size = RPI3_MBOX_BUFFER_SIZE;
+	req->code = RPI3_MBOX_PROCESS_REQUEST;
+
+	req->tags[0] = RPI_MBOX_SYSTEM_SUSPEND;
+	req->tags[1] = 2U * sizeof(uint32_t);
+	req->tags[2] = RPI3_TAG_REQUEST;
+	req->tags[3] = wake_lines_low;
+	req->tags[4] = wake_lines_high;
+	req->tags[5] = RPI3_TAG_END;
+
+	enum rpi3_mbox_result result = rpi3_vc_mailbox_request_send(req,
+								 RPI3_MBOX_BUFFER_SIZE);
+	if (result == RPI3_MBOX_SEND_TIMEOUT) {
+		return RPI4_VPU_SUSPEND_NOT_SENT;
+	}
+	if (result == RPI3_MBOX_RECEIVE_TIMEOUT) {
+		return RPI4_VPU_SUSPEND_NO_REPLY;
+	}
+
+	if (req->code != RPI3_MBOX_REQUEST_SUCCESSFUL) {
+		ERROR("rpi4: mbox: suspend request code = 0x%08x\n", req->code);
+		return RPI4_VPU_SUSPEND_REFUSED;
+	}
+
+	if (req->tags[2] != RPI3_TAG_IS_RESPONSE) {
+		ERROR("rpi4: mbox: suspend request failed (0x%08x)\n", req->tags[2]);
+		return RPI4_VPU_SUSPEND_REFUSED;
+	}
+
+	return RPI4_VPU_SUSPENDED;
+}

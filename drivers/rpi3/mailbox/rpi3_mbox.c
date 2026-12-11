@@ -38,7 +38,7 @@ static DEFINE_BAKERY_LOCK(rpi3_mbox_lock);
 #define rpi3_mbox_lock_release()
 #endif
 
-static void rpi3_vc_mailbox_exchange(uintptr_t addr)
+static enum rpi3_mbox_result rpi3_vc_mailbox_exchange(uintptr_t addr)
 {
 	uint32_t st, data;
 	unsigned int retries;
@@ -52,7 +52,7 @@ static void rpi3_vc_mailbox_exchange(uintptr_t addr)
 		retries++;
 		if (retries == RPI3_MAILBOX_MAX_RETRIES) {
 			ERROR("rpi3: mbox: Send request timeout\n");
-			return;
+			return RPI3_MBOX_SEND_TIMEOUT;
 		}
 
 	} while ((st & RPI3_MBOX_STATUS_EMPTY_MASK) == 0U);
@@ -71,7 +71,7 @@ static void rpi3_vc_mailbox_exchange(uintptr_t addr)
 			retries++;
 			if (retries == RPI3_MAILBOX_MAX_RETRIES) {
 				ERROR("rpi3: mbox: Receive response timeout\n");
-				return;
+				return RPI3_MBOX_RECEIVE_TIMEOUT;
 			}
 
 		} while ((st & RPI3_MBOX_STATUS_EMPTY_MASK) != 0U);
@@ -80,7 +80,7 @@ static void rpi3_vc_mailbox_exchange(uintptr_t addr)
 		data = mmio_read_32(RPI3_MBOX_BASE + RPI3_MBOX0_READ_OFFSET);
 
 		if (data == (RPI3_CHANNEL_ARM_TO_VC | (uint32_t)addr)) {
-			return;
+			return RPI3_MBOX_REPLY;
 		}
 
 		/*
@@ -96,8 +96,10 @@ static void rpi3_vc_mailbox_exchange(uintptr_t addr)
 /*******************************************************************************
  * Routine to send requests to the VideoCore using the mailboxes.
  ******************************************************************************/
-void rpi3_vc_mailbox_request_send(rpi3_mbox_request_t *req, int req_size)
+enum rpi3_mbox_result rpi3_vc_mailbox_request_send(rpi3_mbox_request_t *req,
+						 int req_size)
 {
+	enum rpi3_mbox_result result;
 	/* This is the location of the request buffer */
 	uintptr_t addr = (uintptr_t)req;
 
@@ -105,9 +107,10 @@ void rpi3_vc_mailbox_request_send(rpi3_mbox_request_t *req, int req_size)
 	flush_dcache_range(addr, req_size);
 
 	rpi3_mbox_lock_get();
-	rpi3_vc_mailbox_exchange(addr);
+	result = rpi3_vc_mailbox_exchange(addr);
 	rpi3_mbox_lock_release();
 
 	/* Make sure that the data seen by the CPU is up to date */
 	inv_dcache_range(addr, req_size);
+	return result;
 }

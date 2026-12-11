@@ -11,6 +11,9 @@
 #include <arch_helpers.h>
 #include <common/debug.h>
 #include <drivers/console.h>
+#include <context.h>
+#include <lib/bakery_lock.h>
+#include <lib/el3_runtime/context_mgmt.h>
 #include <lib/mmio.h>
 #include <lib/psci/psci.h>
 #include <plat/common/platform.h>
@@ -23,6 +26,7 @@
 
 #ifdef PLAT_RPI3_TM_HOLD_STATE_SUSPEND
 #include <cortex_a72.h>
+#include <drivers/rpi3/mailbox/rpi3_mbox.h>
 #endif
 
 /* Registers on top of RPI3_PM_BASE. */
@@ -214,6 +218,121 @@ static struct {
 	uint64_t cpuactlr;
 } __aligned(CACHE_WRITEBACK_GRANULE) rpi4_core_controls[PLATFORM_CORE_COUNT];
 
+/*
+ * SYSTEM_SUSPEND. The request is passed to the VPU, which gates the cluster
+ * clock, keeps SDRAM in self-refresh with the PLLs off, and answers once a
+ * wake source it watches has fired and everything is running again. No core
+ * loses power or state, so the wake-up continues as for CPU_SUSPEND.
+ *
+ * Implemented by plat/rpi/rpi4/rpi_clock.c; without it the suspend ends at
+ * once.
+ */
+#pragma weak rpi4_vc_system_suspend
+enum rpi4_vpu_suspend_result rpi4_vc_system_suspend(uint32_t wake_lines_low,
+						   uint32_t wake_lines_high)
+{
+	return RPI4_VPU_SUSPEND_NOT_SENT;
+}
+
+enum rpi4_suspend_request {
+	RPI4_SUSPEND_WFI,
+	RPI4_SUSPEND_CLUSTER,
+	RPI4_SUSPEND_SYSTEM,
+};
+
+/*
+ * Set for the core whose suspend goes to the VPU, with the VC peripheral
+ * interrupt lines the VPU is to watch; read with the data cache off. One
+ * cache line per core: several can be on their way down at once.
+ */
+static struct __aligned(CACHE_WRITEBACK_GRANULE) {
+	enum rpi4_suspend_request request;
+	uint32_t wake_lines[2];
+	uint32_t suspends_seen;
+} rpi4_vpu_suspend[PLATFORM_CORE_COUNT];
+
+/*
+ * A core decides to ask the VPU some time before it sends the request. If
+ * another core was woken and came back down in between, both have decided,
+ * and the second would send its request when the first one's suspend is
+ * over and the system is running again. So the suspends are counted, and a
+ * core only sends its request if none has happened since it decided. Lock
+ * and count are in coherent memory: they are used with the data cache off.
+ */
+static DEFINE_BAKERY_LOCK(rpi4_vpu_suspend_lock);
+static uint32_t rpi4_vpu_suspends __section(".tzfw_coherent_mem");
+/* Cores parked in EL3 with no armed timer, protected by the suspend lock. */
+static uint32_t rpi4_cores_without_timer __section(".tzfw_coherent_mem");
+
+static bool rpi4_timer_armed(u_register_t control)
+{
+	return (control & (CNTP_CTL_ENABLE_BIT | CNTP_CTL_IMASK_BIT)) ==
+	       CNTP_CTL_ENABLE_BIT;
+}
+
+/*
+ * The same VPU suspend also serves the cluster idle state, when it is safe.
+ * With the cluster clock gated nothing the GIC signals can end the state,
+ * and the VPU can read neither the GIC nor any register that follows it.
+ * What the VPU can watch are the 64 VC peripheral interrupt lines, which are
+ * interrupt IDs 96 to 159 here. So the lines the OS has enabled among the
+ * ones below are passed along with the request, and the VPU ends the suspend
+ * when one of them is raised; the interrupt is then still pending for the
+ * OS. The VPU also watches the wake button and the console UART's receive
+ * FIFO by itself.
+ *
+ * For CPU_SUSPEND, the last core into cluster power-down uses the enabled
+ * shared interrupts as a heuristic for suspend-to-idle. The cluster stays
+ * clocked if any enabled shared interrupt falls outside the VPU wake mask
+ * or any core has an enabled, unmasked ARM timer.
+ *
+ * TODO: To gate the cluster with ARM timers armed, pass the earliest wake
+ * deadline to the VPU and account for elapsed time on resume. The ARM
+ * counter stops with the cluster clock, and the VPU cannot see the timer
+ * PPIs. The shared-interrupt mask alone cannot identify suspend-to-idle.
+ */
+#define RPI4_GIC_ENABLE_WORDS		U(8)	/* interrupt IDs 0 to 255 */
+#define RPI4_VC_LINES_ENABLE_WORD	U(3)	/* IDs 96 to 127: VC lines 0 to 31 */
+/* The mini UART (line 29) */
+#define RPI4_WAKE_LINES_LOW		BIT_32(29)
+/* The four GPIO banks (lines 49 to 52) and the PL011 UARTs (line 57) */
+#define RPI4_WAKE_LINES_HIGH		((U(0xf) << (49 - 32)) | BIT_32(57 - 32))
+
+/*
+ * Collect the enabled wake lines. Returns true if no other shared interrupt
+ * is enabled.
+ */
+static bool rpi4_collect_wake_lines(uint32_t wake_lines[2])
+{
+	bool only_these = true;
+
+	/* Word 0 is the per-core interrupts; each core's are its own */
+	for (unsigned int word = 1U; word < RPI4_GIC_ENABLE_WORDS; word++) {
+		uint32_t enabled = mmio_read_32(RPI4_GIC_GICD_BASE + GICD_ISENABLER +
+						(word << 2));
+
+		if (word == RPI4_VC_LINES_ENABLE_WORD) {
+			wake_lines[0] = enabled & RPI4_WAKE_LINES_LOW;
+			enabled &= ~RPI4_WAKE_LINES_LOW;
+		} else if (word == (RPI4_VC_LINES_ENABLE_WORD + 1U)) {
+			wake_lines[1] = enabled & RPI4_WAKE_LINES_HIGH;
+			enabled &= ~RPI4_WAKE_LINES_HIGH;
+		}
+		if (enabled != 0U) {
+			only_these = false;
+		}
+	}
+
+	return only_these;
+}
+
+static void rpi4_get_sys_suspend_power_state(psci_power_state_t *req_state)
+{
+	for (unsigned int i = MPIDR_AFFLVL0; i <= PLAT_MAX_PWR_LVL; i++) {
+		req_state->pwr_domain_state[i] = PLAT_LOCAL_STATE_OFF;
+	}
+}
+
 static uintptr_t rpi4_my_hold_entry(void)
 {
 	return PLAT_RPI3_TM_HOLD_BASE +
@@ -229,6 +348,29 @@ static void rpi4_pwr_domain_suspend_early(const psci_power_state_t *target_state
 	rpi4_core_controls[pos].cpuactlr = read_a72_cpuactlr_el1();
 	flush_dcache_range((uintptr_t)&rpi4_core_controls[pos],
 			   sizeof(rpi4_core_controls[pos]));
+
+	/*
+	 * The caller's x0 still holds the function it called: the context is
+	 * only rewritten for the resume entry point on the way back up.
+	 */
+	u_register_t fid = read_ctx_reg(get_gpregs_ctx(cm_get_context(NON_SECURE)),
+					CTX_GPREG_X0);
+
+	bool only_wake_lines = rpi4_collect_wake_lines(rpi4_vpu_suspend[pos].wake_lines);
+
+	enum rpi4_suspend_request request = RPI4_SUSPEND_WFI;
+	if ((fid == PSCI_SYSTEM_SUSPEND_AARCH64) ||
+	    (fid == PSCI_SYSTEM_SUSPEND_AARCH32)) {
+		request = RPI4_SUSPEND_SYSTEM;
+	} else if (only_wake_lines &&
+		   (target_state->pwr_domain_state[MPIDR_AFFLVL1] == PLAT_LOCAL_STATE_OFF)) {
+		request = RPI4_SUSPEND_CLUSTER;
+	}
+
+	rpi4_vpu_suspend[pos].request = request;
+	rpi4_vpu_suspend[pos].suspends_seen = rpi4_vpu_suspends;
+	flush_dcache_range((uintptr_t)&rpi4_vpu_suspend[pos],
+			   sizeof(rpi4_vpu_suspend[pos]));
 }
 
 static void rpi4_pwr_domain_suspend(const psci_power_state_t *target_state)
@@ -251,8 +393,11 @@ static void rpi4_pwr_domain_suspend_finish(const psci_power_state_t *target_stat
 	gicv2_cpuif_enable();
 }
 
-static void __dead2 rpi4_suspend_wait_for_wakeup(void)
+static void __dead2 rpi3_watchdog_reset(void);
+
+static int rpi4_suspend_power_down(const psci_power_state_t *target_state)
 {
+	assert(target_state->pwr_domain_state[MPIDR_AFFLVL0] == PLAT_LOCAL_STATE_OFF);
 	unsigned int pos = plat_my_core_pos();
 	void (*warm_entrypoint)(void) =
 		(void (*)(void))mmio_read_64(PLAT_RPI3_TM_ENTRYPOINT);
@@ -260,23 +405,80 @@ static void __dead2 rpi4_suspend_wait_for_wakeup(void)
 	mmio_write_64(rpi4_my_hold_entry(), PLAT_RPI3_TM_HOLD_STATE_WAIT);
 	dsb();
 
-	/*
-	 * A non-secure interrupt only ends a WFI at EL3 while it is routed to
-	 * EL3. It is not taken here: PSTATE masks it, and it is still pending
-	 * when the core is back in the normal world.
-	 */
-	u_register_t scr = read_scr_el3();
+	enum rpi4_vpu_suspend_result result = RPI4_VPU_SUSPEND_NOT_SENT;
+	enum rpi4_suspend_request request = rpi4_vpu_suspend[pos].request;
+	bool no_timer = (request != RPI4_SUSPEND_SYSTEM) &&
+			!rpi4_timer_armed(read_cntp_ctl_el0()) &&
+			!rpi4_timer_armed(read_cntv_ctl_el0()) &&
+			!rpi4_timer_armed(read_cnthp_ctl_el2());
 
-	write_scr_el3(scr | SCR_IRQ_BIT | SCR_FIQ_BIT);
-	isb();
-	wfi();
-	write_scr_el3(scr);
-	isb();
+	if (no_timer || request != RPI4_SUSPEND_WFI) {
+		bakery_lock_get(&rpi4_vpu_suspend_lock);
+		if (no_timer) {
+			rpi4_cores_without_timer |= BIT_32(pos);
+		}
+
+		/*
+		 * A core can return to the OS only after clearing its bit.
+		 * TODO: PSCI releases its coordination locks before cores set
+		 * these bits. The cluster requester can check too early and
+		 * fall back to WFI, leaving a later-arriving core with no way
+		 * to delegate this idle interval to the VPU.
+		 */
+		bool cluster_ready = (request == RPI4_SUSPEND_CLUSTER) &&
+			(rpi4_cores_without_timer == (BIT_32(PLATFORM_CORE_COUNT) - 1U));
+		if ((request == RPI4_SUSPEND_SYSTEM || cluster_ready) &&
+		    rpi4_vpu_suspends == rpi4_vpu_suspend[pos].suspends_seen) {
+			/*
+			 * The VPU stops the cluster's clock while it holds
+			 * the request and answers after the wake-up. Nothing
+			 * has to be pending for this core to carry on; the
+			 * others are in the WFI below and stay there until
+			 * the OS sends for them.
+			 */
+			result = rpi4_vc_system_suspend(rpi4_vpu_suspend[pos].wake_lines[0],
+						     rpi4_vpu_suspend[pos].wake_lines[1]);
+			if (result == RPI4_VPU_SUSPEND_NO_REPLY) {
+				/* The VPU may still gate the ARM clock after the timeout. */
+				ERROR("rpi4: suspend reply missing, resetting\n");
+				rpi3_watchdog_reset();
+			}
+			if (result == RPI4_VPU_SUSPENDED) {
+				rpi4_vpu_suspends++;
+			}
+		}
+		bakery_lock_release(&rpi4_vpu_suspend_lock);
+	}
+
+	if (result != RPI4_VPU_SUSPENDED && request != RPI4_SUSPEND_SYSTEM) {
+		/*
+		 * A non-secure interrupt only ends a WFI at EL3 while it is
+		 * routed to EL3. It is not taken here: PSTATE masks it, and it
+		 * is still pending when the core is back in the normal world.
+		 */
+		u_register_t scr = read_scr_el3();
+
+		write_scr_el3(scr | SCR_IRQ_BIT | SCR_FIQ_BIT);
+		isb();
+		wfi();
+		write_scr_el3(scr);
+		isb();
+	}
+
+	if (no_timer) {
+		bakery_lock_get(&rpi4_vpu_suspend_lock);
+		rpi4_cores_without_timer &= ~BIT_32(pos);
+		bakery_lock_release(&rpi4_vpu_suspend_lock);
+	}
 
 	write_a72_cpuactlr_el1(rpi4_core_controls[pos].cpuactlr);
 	write_a72_cpuectlr_el1(rpi4_core_controls[pos].cpuectlr);
 	write_osdlr_el1(0);
 	isb();
+
+	if (request == RPI4_SUSPEND_SYSTEM && result != RPI4_VPU_SUSPENDED) {
+		return result == RPI4_VPU_SUSPEND_REFUSED ? PSCI_E_DENIED : PSCI_E_INTERN_FAIL;
+	}
 
 	/* bl31_warm_entrypoint() expects the MMU off, as after a reset */
 	disable_mmu_el3();
@@ -290,12 +492,6 @@ static void __dead2 rpi3_pwr_down_wfi(
 {
 	uintptr_t hold_base = PLAT_RPI3_TM_HOLD_BASE;
 	unsigned int pos = plat_my_core_pos();
-
-#ifdef PLAT_RPI3_TM_HOLD_STATE_SUSPEND
-	if (mmio_read_64(rpi4_my_hold_entry()) == PLAT_RPI3_TM_HOLD_STATE_SUSPEND) {
-		rpi4_suspend_wait_for_wakeup();
-	}
-#endif
 
 	if (pos == 0) {
 		/*
@@ -434,6 +630,8 @@ static const plat_psci_ops_t plat_rpi3_psci_pm_ops = {
 	.pwr_domain_suspend_pwrdown_early = rpi4_pwr_domain_suspend_early,
 	.pwr_domain_suspend = rpi4_pwr_domain_suspend,
 	.pwr_domain_suspend_finish = rpi4_pwr_domain_suspend_finish,
+	.pwr_domain_suspend_power_down = rpi4_suspend_power_down,
+	.get_sys_suspend_power_state = rpi4_get_sys_suspend_power_state,
 #endif
 	.system_off = rpi3_system_off,
 	.system_reset = rpi3_system_reset,

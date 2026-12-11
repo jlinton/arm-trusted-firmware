@@ -233,7 +233,11 @@ int psci_cpu_suspend_start(unsigned int idx,
 	    PMF_NO_CACHE_MAINT);
 #endif
 
-	if (is_power_down_state != 0U) {
+	if (is_power_down_state != 0U &&
+	    psci_plat_pm_ops->pwr_domain_suspend_power_down != NULL) {
+		/* On refusal, continue through the suspend-abandon finishers. */
+		rc = psci_plat_pm_ops->pwr_domain_suspend_power_down(state_info);
+	} else if (is_power_down_state != 0U) {
 		if (psci_plat_pm_ops->pwr_domain_pwr_down != NULL) {
 			/* This function may not return */
 			psci_plat_pm_ops->pwr_domain_pwr_down(state_info);

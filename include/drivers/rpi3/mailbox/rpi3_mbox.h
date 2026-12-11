@@ -47,6 +47,7 @@ typedef struct __packed __aligned(16) rpi3_mbox_request {
 #define RPI_MBOX_GET_MIN_CLOCK_RATE				U(0x00030007)
 #define RPI_MBOX_NOTIFY_REBOOT                  U(0x00030048)
 #define RPI_MBOX_SYSTEM_OFF                     U(0x00ff0002)
+#define RPI_MBOX_SYSTEM_SUSPEND                 U(0x00ff0003)
 #define RPI_MBOX_GET_POE_HAT_VAL                U(0x00030049)
 #define RPI_MBOX_SET_POE_HAT_VAL                U(0x00030050)
 #define RPI_MBOX_SET_LDO_REGULATOR              U(0x00030056)
@@ -77,6 +78,22 @@ typedef struct __packed __aligned(16) rpi3_mbox_request {
 #define RPI_MBOX_POWER_STATE_WAIT                             2
 
 
-void rpi3_vc_mailbox_request_send(rpi3_mbox_request_t *req, int req_size);
+enum rpi3_mbox_result {
+	RPI3_MBOX_REPLY,
+	RPI3_MBOX_SEND_TIMEOUT,
+	RPI3_MBOX_RECEIVE_TIMEOUT,
+};
+
+enum rpi4_vpu_suspend_result {
+	RPI4_VPU_SUSPENDED,
+	RPI4_VPU_SUSPEND_REFUSED,
+	RPI4_VPU_SUSPEND_NOT_SENT,
+	RPI4_VPU_SUSPEND_NO_REPLY,
+};
+
+enum rpi3_mbox_result rpi3_vc_mailbox_request_send(rpi3_mbox_request_t *req,
+						 int req_size);
+enum rpi4_vpu_suspend_result rpi4_vc_system_suspend(uint32_t wake_lines_low,
+						   uint32_t wake_lines_high);
 
 #endif

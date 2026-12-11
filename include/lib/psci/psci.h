@@ -369,6 +369,9 @@ typedef struct plat_psci_ops {
 	int (*write_mem_protect)(int val);
 	int (*system_reset2)(int is_vendor,
 				int reset_type, u_register_t cookie);
+	/* Enter a suspend power-down state. Return a PSCI error to abandon it. */
+	int (*pwr_domain_suspend_power_down)(
+				const psci_power_state_t *target_state);
 } plat_psci_ops_t;
 
 /*******************************************************************************
