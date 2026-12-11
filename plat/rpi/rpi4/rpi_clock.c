@@ -75,7 +75,7 @@ int rpi4_vc_get_clock(uint32_t *clock)
 	uint32_t tag_request_size = sizeof(uint32_t)*2;
 	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
-	assert(revision != NULL);
+	assert(clock != NULL);
 
 //	VERBOSE("rpi4: mbox: Sending request at %p\n", (void *)req);
 
@@ -113,7 +113,7 @@ int rpi4_vc_max_clock(uint32_t *clock)
 	uint32_t tag_request_size = sizeof(uint32_t)*2;
 	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
-	assert(revision != NULL);
+	assert(clock != NULL);
 
 //	VERBOSE("rpi4: mbox: Sending request at %p\n", (void *)req);
 
@@ -152,8 +152,6 @@ int rpi4_vc_set_pwm(uint32_t val)
 	uint32_t tag_request_size = sizeof(uint32_t)*3;
 	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
-	assert(revision != NULL);
-
 	VERBOSE("rpi4: mbox: Sending set pwm at %p\n", (void *)req);
 
 	req->size = RPI3_MBOX_BUFFER_SIZE;
@@ -189,8 +187,6 @@ int rpi4_vc_set_power(uint32_t device,uint32_t state, uint32_t wait)
 	uint32_t tag_request_size = sizeof(uint32_t)*2;
 	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
-	assert(revision != NULL);
-
 	VERBOSE("rpi4: mbox: Sending set power at %p\n", (void *)req);
 
 	req->size = RPI3_MBOX_BUFFER_SIZE;
@@ -223,8 +219,6 @@ int rpi4_vc_set_ldo_reg(uint32_t state)
 {
 	uint32_t tag_request_size = sizeof(uint32_t);
 	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
-
-	assert(revision != NULL);
 
 	VERBOSE("rpi4: mbox: Sending set power at %p\n", (void *)req);
 
