@@ -257,16 +257,16 @@ int rpi4_vc_set_ldo_reg(uint32_t state)
  * would otherwise keep drawing power across the reset (PCIe and the VL805).
  * The tag has no payload. Only call this once the OS is done with its devices.
  */
-int rpi4_vc_notify_reboot(void)
+static int rpi4_vc_power_request(uint32_t tag)
 {
 	rpi3_mbox_request_t *req = rpi4_my_mbox_request();
 
-	VERBOSE("rpi4: mbox: Sending notify reboot at %p\n", (void *)req);
+	VERBOSE("rpi4: mbox: Sending power request 0x%x at %p\n", tag, (void *)req);
 
 	req->size = RPI3_MBOX_BUFFER_SIZE;
 	req->code = RPI3_MBOX_PROCESS_REQUEST;
 
-	req->tags[0] = RPI_MBOX_NOTIFY_REBOOT;
+	req->tags[0] = tag;
 	req->tags[1] = 0; /* No request or response data */
 	req->tags[2] = RPI3_TAG_REQUEST;
 	req->tags[3] = RPI3_TAG_END;
@@ -274,14 +274,24 @@ int rpi4_vc_notify_reboot(void)
 	rpi3_vc_mailbox_request_send(req, RPI3_MBOX_BUFFER_SIZE);
 
 	if (req->code != RPI3_MBOX_REQUEST_SUCCESSFUL) {
-		ERROR("rpi4: mbox: notify reboot Code = 0x%08x\n", req->code);
+		ERROR("rpi4: mbox: power request 0x%x code = 0x%08x\n", tag, req->code);
 		return -1;
 	}
 
 	if (req->tags[2] != RPI3_TAG_IS_RESPONSE) {
-		ERROR("rpi4: mbox: notify reboot failed (0x%08x)\n", req->tags[2]);
+		ERROR("rpi4: mbox: power request 0x%x failed (0x%08x)\n", tag, req->tags[2]);
 		return -1;
 	}
 
 	return 0;
+}
+
+int rpi4_vc_notify_reboot(void)
+{
+	return rpi4_vc_power_request(RPI_MBOX_NOTIFY_REBOOT);
+}
+
+int rpi4_vc_system_off(void)
+{
+	return rpi4_vc_power_request(RPI_MBOX_SYSTEM_OFF);
 }

@@ -46,6 +46,7 @@ typedef struct __packed __aligned(16) rpi3_mbox_request {
 #define RPI_MBOX_GET_MAX_CLOCK_RATE				U(0x00030004)
 #define RPI_MBOX_GET_MIN_CLOCK_RATE				U(0x00030007)
 #define RPI_MBOX_NOTIFY_REBOOT                  U(0x00030048)
+#define RPI_MBOX_SYSTEM_OFF                     U(0x00ff0002)
 #define RPI_MBOX_GET_POE_HAT_VAL                U(0x00030049)
 #define RPI_MBOX_SET_POE_HAT_VAL                U(0x00030050)
 #define RPI_MBOX_SET_LDO_REGULATOR              U(0x00030056)

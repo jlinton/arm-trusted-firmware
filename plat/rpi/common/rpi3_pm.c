@@ -375,6 +375,12 @@ int rpi4_vc_notify_reboot(void)
 	return 0;
 }
 
+#pragma weak rpi4_vc_system_off
+int rpi4_vc_system_off(void)
+{
+	return -1;
+}
+
 static void __dead2 rpi3_system_reset(void)
 {
 	/* The VPU powers down PCIe/VL805, the radios and the audio LDO */
@@ -388,6 +394,13 @@ static void __dead2 rpi3_system_reset(void)
 static void __dead2 rpi3_system_off(void)
 {
 	uint32_t rsts;
+
+	if (rpi4_vc_system_off() == 0) {
+		INFO("rpi3: PSCI_SYSTEM_OFF: delegated to VPU\n");
+		for (;;) {
+			wfi();
+		}
+	}
 
 	/* The VPU powers down PCIe/VL805, the radios and the audio LDO */
 	rpi4_vc_notify_reboot();
