@@ -556,8 +556,19 @@ static void __dead2 rpi3_watchdog_reset(void)
 	rstc |= RPI3_PM_PASSWORD | RPI3_PM_RSTC_WRCFG_FULL_RESET;
 	mmio_write_32(RPI3_PM_BASE + RPI3_PM_RSTC_OFFSET, rstc);
 
+	/*
+	 * The VPU firmware uses the same watchdog. If it reloads the count
+	 * before this reset happens, set the short timeout again, leaving each
+	 * one 1 ms to expire (it takes about 0.15 ms).
+	 */
 	for (;;) {
-		wfi();
+		uint64_t start = read_cntpct_el0();
+
+		while ((read_cntpct_el0() - start) < (plat_get_syscnt_freq2() / 1000U)) {
+			isb();
+		}
+		mmio_write_32(RPI3_PM_BASE + RPI3_PM_WDOG_OFFSET,
+			      RPI3_PM_PASSWORD | RESET_TIMEOUT);
 	}
 }
 
